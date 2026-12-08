@@ -36,6 +36,27 @@ Download the archive for your platform from
 tar -xzf pqc-fixtures-<version>-<platform>.tar.gz -C ~/pqc-fixtures
 ```
 
+### Verify the download
+
+Releases from `v0.0.4` on are signed with
+[GitHub artifact attestations](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)
+— keyless Sigstore signatures tied to this repository's release workflow, so
+there is no maintainer key to trust or lose ([ADR-014](docs/decisions.md)).
+With the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify pqc-fixtures-<version>-<platform>.tar.gz --repo GreatSarmad/pqc-fixtures
+```
+
+That proves the archive was built by `release.yml` in this repository, from
+the commit it names. Each archive also has an SPDX 2.3 SBOM
+(`pqc-fixtures-<version>-<platform>.spdx.json`) listing the binary, the Go
+standard library it links, and the exact OpenSSL version and source digest of
+the bundled engine; the SBOM is itself attested against the archive
+(`--predicate-type https://spdx.dev/Document/v2.3`). Without `gh`, the
+`.sha256` file beside each archive still checks integrity, but not origin.
+
+
 The archive contains the CLI and an `engine/` directory holding the pinned
 OpenSSL build it shells out to. **Keep them together** — the CLI looks for its
 engine beside itself, and there is no fallback to a system OpenSSL, by design.
@@ -73,7 +94,7 @@ pqc-fixtures gen --algo ml-dsa-65 --chain 3 --out ./testdata
 ```
 
 ```
-generating 3-certificate ML-DSA-65 chain with OpenSSL 3.5.8
+generating 3-certificate ML-DSA-65 chain with OpenSSL 3.5.10
   [1/3] root             signature 3,309 B, public key 1,952 B
   [2/3] intermediate-1   signature 3,309 B, public key 1,952 B
   [3/3] leaf             signature 3,309 B, public key 1,952 B

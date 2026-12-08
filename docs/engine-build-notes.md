@@ -13,7 +13,7 @@ The pin lives in [`scripts/openssl-pin.env`](../scripts/openssl-pin.env) — one
 
 ## Pin history
 
-The version below is history: **the pin is now 3.5.8.** The build recipe,
+The version below is history: **the pin is now 3.5.10.** The build recipe,
 verification harness, and packaging in the rest of this document are unchanged
 by the bump — only the version and digest move.
 
@@ -21,8 +21,19 @@ by the bump — only the version and digest move.
 |---|---|---|---|
 | 2026-07-27 | — | 3.5.7 | F0's initial pin: first 3.5.x with no unpatched High (CVE-2026-45447, heap UAF in `PKCS7_verify`). |
 | 2026-08-25 | 3.5.7 | 3.5.8 | Security release, bumped the day it shipped. Closes CVE-2026-63072 (heap buffer overflow, CMS key unwrapping), CVE-2026-75803 (AEAD forgeries with empty ciphertext via `EVP_Cipher`), the CMP issues CVE-2026-63073/63074/63076, CVE-2026-54874 (DTLS), CVE-2026-14457 (RPK), and the QUIC-server issues CVE-2026-18798/14456/63075. Most severe Moderate. |
+| 2026-12-08 | 3.5.8 | 3.5.10 | Skips 3.5.9 (2026-09-29), whose fixes 3.5.10 contains. 3.5.9's most severe was High — CVE-2026-84782, DTLS retransmission from a stale buffer offset — unreachable from our `req`/`genpkey`/`x509`/`verify` usage, as are its QUIC and SM2 fixes. 3.5.10 (2026-12-01, most severe Low) fixes paths we *do* touch: CVE-2026-107493 (use-after-free in `PEM_X509_INFO_read_bio_ex`) and CVE-2026-121482 / 35189 (relative CRLDP handling). **Late by ten weeks:** `openssl-watch.yml` filed issue #1 on 2026-10-05, then GitHub auto-disabled the workflow after 60 days without repository activity (last run 2026-10-26). The watch now re-enables itself on every run. |
 
-`openssl-3.5.8.tar.gz` (53,213,818 B) hashes to
+`openssl-3.5.10.tar.gz` (53,337,293 B) hashes to
+`809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03`, matching
+both the GitHub release asset `openssl-3.5.10.tar.gz.sha256` and
+`openssl.org/source/`. Rebuilt and re-verified on macOS arm64 on 2026-12-08:
+`verify-openssl.sh` passed, `make test-engine` ran with zero skips, every
+preset's certificates and keys came out **byte-for-byte the same size** as
+under 3.5.8, all three chains verify against their roots, and the demo probes
+reproduced the published PEM sizes (23,088 B / 68,248 B) and verdicts. The
+source tree still contains no `NOTICE` file.
+
+Previous pin: `openssl-3.5.8.tar.gz` (53,213,818 B) hashed to
 `a8f84a39918ec6415ce765d9b429d313ba97b8143169c172e734b9514464f5b2`, matching the
 upstream `openssl-3.5.8.tar.gz.sha256` release asset. Rebuilt and re-verified on
 macOS arm64 the same day: `verify-openssl.sh` passed all six assertions,

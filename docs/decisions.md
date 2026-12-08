@@ -206,3 +206,26 @@ Neither npm nor PyPI offers name reservation. Claiming `pqc-fixtures` on either 
 **Revisit when:** users report Gatekeeper blocks (issues, inbound mail), or direct Releases-page downloads become a primary install path — both visible in issues and release download counts. Practical note for that day: enrolment is not instant — the individual route is quick, while the organisation route requires a D-U-N-S number and takes materially longer, so decide which certificate identity is wanted before the need is urgent.
 
 **Confidence:** ~96%. The residual risk is the browser-download path: it degrades a first impression but blocks nobody who follows the documented install.
+
+## ADR-014: Release signing and SBOM via keyless GitHub artifact attestations
+
+**Decided 2026-12-08** under the founder's standing delegation of technical decisions, closing the "Sigstore keyless vs. minisign" key-custody question that had left design-dossier §9's "signed releases; SBOM published per release" unmet since launch.
+
+**Decision:** Every release archive is accompanied by:
+
+1. **An SPDX 2.3 JSON SBOM** (`<archive>.spdx.json`), written by `scripts/sbom.sh`. It names the archive, the `pqc-fixtures` binary, the Go standard library it statically links, and the vendored OpenSSL engine (version, the executable's SHA-256, the pinned source tarball's SHA-256, Apache-2.0). The script refuses to run if `go list -m all` ever lists a dependency, so the SBOM cannot silently go stale against ADR-010.
+2. **Two GitHub artifact attestations** produced by `actions/attest@v4` in `release.yml`: SLSA build provenance, and the SBOM bound to the archive's digest. Both are signed with a short-lived Sigstore certificate issued to the workflow's OIDC identity and logged in Sigstore's public-good transparency log.
+
+Users verify with `gh attestation verify <archive>.tar.gz --repo GreatSarmad/pqc-fixtures` (add `--predicate-type https://spdx.dev/Document/v2.3` for the SBOM). The `.sha256` files stay for users without `gh`.
+
+**Rationale:**
+- **No key to hold.** minisign would need a long-lived private key: generated somewhere, backed up, rotated, and either stored as a CI secret (where a workflow compromise exposes it) or held by the founder (who then signs every release by hand). Keyless signing binds each signature to "this repository's `release.yml` at this commit" instead, which is the property a downloader actually wants to check, and there is nothing to lose or leak.
+- **It is GitHub's first-party mechanism**, free for public repositories, verified by a tool our audience already has (`gh`). It adds no third-party action — `actions/attest` sits beside the `actions/*` steps the workflows already use.
+- **Provenance is stronger than a bare signature:** it records the exact workflow, commit, and runner that produced the bytes, which is the supply-chain question the dossier's "professionally paranoid" audience asks.
+- The SBOM is hand-assembled rather than produced by a scanner (syft etc.) because the archive's contents are fully known and tiny — one binary with no module dependencies, one engine built from a pinned digest — and a scanner would be a new third-party dependency in the release path for no added accuracy.
+
+**Consequences:** `release.yml` gains `id-token: write`, `attestations: write` and `artifact-metadata: write` at job level. `workflow_dispatch` dry runs also attest their `dev-<sha>` archives, which leaves public transparency-log entries for builds that were never released; accepted, because the alternative is running the attestation steps for the first time on release day. Attesting only covers releases cut after this change; existing tags are not retro-signed.
+
+**Not covered:** macOS notarisation (ADR-013, unchanged) and reproducible builds — attestations prove where an archive was built, not that a third party can rebuild it bit-for-bit.
+
+**Confidence:** ~95%. The residual uncertainty is operational, not design: the attestation steps cannot run locally and are proven only by the first post-change `workflow_dispatch` dry run.

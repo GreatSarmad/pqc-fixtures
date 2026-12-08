@@ -36,6 +36,8 @@ Project conventions:
 ## Maintenance
 
 - [ ] Ongoing OpenSSL advisory checks and PQC standards monitoring.
+- [x] **Release signing + SBOM** (design-dossier §9): keyless GitHub artifact attestations for provenance and an SPDX 2.3 SBOM per archive, ADR-014. **Landed 2026-12-08**; proven by the next `release.yml` dry run, effective from the next tag.
+- [x] **OpenSSL 3.5.10 pin** (2026-12-08), two security releases late because GitHub had auto-disabled the watch workflow; the watch now keeps itself enabled.
 
 ## Watchlist (leading indicators that change plans)
 

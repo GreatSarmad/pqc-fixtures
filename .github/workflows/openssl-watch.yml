@@ -8,6 +8,8 @@ on:
 permissions:
   contents: read
   issues: write
+  # Only for the keep-alive step below: re-enabling this workflow.
+  actions: write
 
 jobs:
   check:
@@ -15,6 +17,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      # GitHub disables scheduled workflows in a public repository after 60
+      # days without repository activity. That silently stopped this watch on
+      # 2026-10-26 while two security releases (3.5.9, 3.5.10) went unnoticed.
+      # Enabling a workflow through the API resets that 60-day clock, so every
+      # run re-arms the next ~8 weeks. Done inline rather than with a
+      # third-party keep-alive action: one API call, no new dependency, and the
+      # most widely used such action has itself been taken down.
+      - name: Keep this schedule alive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/openssl-watch.yml/enable"
 
       - name: Compare the pin with upstream releases
         env:

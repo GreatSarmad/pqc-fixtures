@@ -9,6 +9,11 @@ name: Release
 #
 # Publishing a release is a maintainer action (ADR-007): this workflow only
 # produces and uploads build artifacts.
+#
+# Every archive also gets an SPDX SBOM and two Sigstore-signed GitHub artifact
+# attestations - SLSA build provenance and the SBOM - with no long-lived
+# signing key anywhere (ADR-014). Verify a download with:
+#   gh attestation verify <archive>.tar.gz --repo GreatSarmad/pqc-fixtures
 
 on:
   push:
@@ -22,6 +27,13 @@ jobs:
   build:
     name: build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    # id-token mints the OIDC token Sigstore exchanges for a short-lived signing
+    # certificate; attestations / artifact-metadata store the result (ADR-014).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +103,9 @@ jobs:
           mkdir -p dist/out
           tar -C dist/stage -czf "dist/out/${name}.tar.gz" .
           ( cd dist/out && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256" )
+          scripts/sbom.sh --version "${{ steps.release.outputs.version }}" --platform "${{ matrix.name }}" \
+            --archive "dist/out/${name}.tar.gz" --binary dist/stage/pqc-fixtures \
+            --engine dist/stage/engine/openssl --out "dist/out/${name}.spdx.json"
 
       # Smoke-test what actually ships, not what was built: unpack the archive,
       # make the CLI find its own engine, and generate real fixtures with it -
@@ -113,6 +128,24 @@ jobs:
           test -f "$RUNNER_TEMP/smoke-gen/manifest.json"
           dist/smoke/pqc-fixtures gen --preset jumbo --out "$RUNNER_TEMP/smoke-jumbo" --quiet
           test -f "$RUNNER_TEMP/smoke-jumbo/manifest.json"
+          sbom="$(ls dist/out/*.spdx.json)"
+          jq -e --arg v "${{ steps.pin.outputs.OPENSSL_VERSION }}" \
+            '.spdxVersion == "SPDX-2.3" and ([.packages[] | select(.name == "openssl") | .versionInfo] == [$v])' "${sbom}"
+
+      # Attest only what passed the smoke test. Signed through Sigstore's
+      # public-good instance (public repository), so dry runs leave a public
+      # transparency-log entry for their dev-<sha> archives too - harmless, and
+      # it means release day never runs these two steps for the first time.
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/out/*.tar.gz
+
+      - name: Attest SBOM
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/out/*.tar.gz
+          sbom-path: ${{ format('dist/out/pqc-fixtures-{0}-{1}.spdx.json', steps.release.outputs.version, matrix.name) }}
 
       - uses: actions/upload-artifact@v7
         with:
