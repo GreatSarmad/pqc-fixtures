@@ -1,5 +1,9 @@
 # pqc-fixtures
 
+![Both envelopes hold the right paperwork. A thin envelope fits through the bank’s mail slot, while a thick packet gets stuck.](assets/bank-mail-slot.png)
+
+A valid digital ID can still be too large for the system receiving it.
+
 `pqc-fixtures` is a developer-first CLI for generating realistically oversized
 post-quantum certificates, keys, chains, and TLS test fixtures. Its goal is to
 help teams find fixed buffers, parser limits, database-column limits, and other
