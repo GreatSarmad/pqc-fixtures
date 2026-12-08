@@ -21,14 +21,13 @@ by the bump — only the version and digest move.
 |---|---|---|---|
 | 2026-07-27 | — | 3.5.7 | F0's initial pin: first 3.5.x with no unpatched High (CVE-2026-45447, heap UAF in `PKCS7_verify`). |
 | 2026-08-25 | 3.5.7 | 3.5.8 | Security release, bumped the day it shipped. Closes CVE-2026-63072 (heap buffer overflow, CMS key unwrapping), CVE-2026-75803 (AEAD forgeries with empty ciphertext via `EVP_Cipher`), the CMP issues CVE-2026-63073/63074/63076, CVE-2026-54874 (DTLS), CVE-2026-14457 (RPK), and the QUIC-server issues CVE-2026-18798/14456/63075. Most severe Moderate. |
-| 2026-12-08 | 3.5.8 | 3.5.10 | Skips 3.5.9 (2026-09-29), whose fixes 3.5.10 contains. 3.5.9's most severe was High — CVE-2026-84782, DTLS retransmission from a stale buffer offset — unreachable from our `req`/`genpkey`/`x509`/`verify` usage, as are its QUIC and SM2 fixes. 3.5.10 (2026-12-01, most severe Low) fixes paths we *do* touch: CVE-2026-107493 (use-after-free in `PEM_X509_INFO_read_bio_ex`) and CVE-2026-121482 / 35189 (relative CRLDP handling). **Late by ten weeks:** `openssl-watch.yml` filed issue #1 on 2026-10-05, then GitHub auto-disabled the workflow after 60 days without repository activity (last run 2026-10-26). The watch now re-enables itself on every run. |
+| 2026-12-08 | 3.5.8 | 3.5.10 | Includes the 3.5.9 DTLS fix (CVE-2026-84782) in the distributed engine. Fixture generation uses offline commands. The 3.5.10 PEM advisory (CVE-2026-107493) concerns applications supplying an existing stack. OpenSSL excludes its own callers from that condition. The watch flagged 3.5.9 on October 5 and was subsequently disabled for inactivity. [OpenSSL advisory](https://openssl-library.org/news/secadv/20261117.txt) |
 
 `openssl-3.5.10.tar.gz` (53,337,293 B) hashes to
 `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03`, matching
-both the GitHub release asset `openssl-3.5.10.tar.gz.sha256` and
-`openssl.org/source/`. Rebuilt and re-verified on macOS arm64 on 2026-12-08:
+the upstream checksum linked from the [OpenSSL downloads page](https://openssl-library.org/source/). Rebuilt and re-verified on macOS arm64 on 2026-12-08:
 `verify-openssl.sh` passed, `make test-engine` ran with zero skips, every
-preset's certificates and keys came out **byte-for-byte the same size** as
+preset's certificates and keys came out **the same sizes** as
 under 3.5.8, all three chains verify against their roots, and the demo probes
 reproduced the published PEM sizes (23,088 B / 68,248 B) and verdicts. The
 source tree still contains no `NOTICE` file.
@@ -38,7 +37,7 @@ Previous pin: `openssl-3.5.8.tar.gz` (53,213,818 B) hashed to
 upstream `openssl-3.5.8.tar.gz.sha256` release asset. Rebuilt and re-verified on
 macOS arm64 the same day: `verify-openssl.sh` passed all six assertions,
 `make test-engine` ran 87 tests with zero skips, and the three presets produced
-**byte-identical** chains to 3.5.7 — 50,309 B (`jumbo`), 76,079 B
+chains with the same DER sizes as 3.5.7 — 50,309 B (`jumbo`), 76,079 B
 (`deep-chain`), 150,911 B (`worst-case-tls`). Sizes come from FIPS 203/204/205
 via `src/profile`, so a patch bump is not expected to move them; this run
 confirms it did not.
@@ -111,10 +110,12 @@ A release archive unpacks to:
 ```
 pqc-fixtures            # Go core
 engine/openssl          # vendored, pinned engine
-engine/ENGINE-VERSION   # the pinned version, e.g. "3.5.8"
+engine/ENGINE-VERSION   # the pinned OpenSSL version
 engine/LICENSE.txt      # OpenSSL's Apache-2.0 text, redistributed with it
 LICENSE                 # our MIT license
-THIRD-PARTY-NOTICES.md  # bundled-engine attribution and license pointer
+GO-LICENSE.txt          # linked Go standard library, BSD-3-Clause
+THIRD-PARTY-NOTICES.md  # component attributions and license pointers
+demo/                   # runnable size probes in v0.0.4 and later
 ```
 
 `src/engine` resolves `<dir-of-executable>/engine/openssl`, with `PQC_FIXTURES_OPENSSL` as an explicit override. Verified locally against the real engine:
@@ -137,7 +138,7 @@ The engine ships inside the release archive; unpack the whole archive rather tha
 copying the binary out of it, or point PQC_FIXTURES_OPENSSL at an OpenSSL 3.5.8 build
 ```
 
-## What is *not* verified
+## Distribution checks and limitations
 
 - **macOS Gatekeeper.** An unsigned, un-notarized `engine/openssl` downloaded through a browser will be quarantined; `curl`/`brew`/`npx` installs are unaffected. Signing needs an Apple Developer account and is deliberately deferred — see ADR-013.
-- **Release signing / SBOM** (dossier §9) are not implemented; the workflow emits a `.sha256` per archive only.
+- **Release verification.** From v0.0.4 the release workflow produces checksums, SPDX SBOMs and GitHub attestations. See the [verification commands](../README.md#verify-the-download).

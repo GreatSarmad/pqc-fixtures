@@ -13,7 +13,7 @@ name: Release
 # Every archive also gets an SPDX SBOM and two Sigstore-signed GitHub artifact
 # attestations - SLSA build provenance and the SBOM - with no long-lived
 # signing key anywhere (ADR-014). Verify a download with:
-#   gh attestation verify <archive>.tar.gz --repo GreatSarmad/pqc-fixtures
+# See the README for verification against this workflow and a specific tag.
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             name: darwin-arm64
           - os: ubuntu-latest
             name: linux-amd64
@@ -71,7 +71,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: dist/engine
-          key: openssl-${{ matrix.name }}-${{ hashFiles('scripts/openssl-pin.env', 'scripts/build-openssl.sh') }}
+          key: openssl-${{ matrix.os }}-${{ hashFiles('scripts/openssl-pin.env', 'scripts/build-openssl.sh') }}
 
       - name: Build vendored OpenSSL engine
         if: steps.engine-cache.outputs.cache-hit != 'true'
@@ -99,7 +99,11 @@ jobs:
           name="pqc-fixtures-${{ steps.release.outputs.version }}-${{ matrix.name }}"
           cp -R dist/engine dist/stage/engine
           cp LICENSE dist/stage/LICENSE
+          cp "$(go env GOROOT)/LICENSE" dist/stage/GO-LICENSE.txt
           cp THIRD-PARTY-NOTICES.md dist/stage/THIRD-PARTY-NOTICES.md
+          mkdir -p dist/stage/demo
+          cp docs/demo/run.sh docs/demo/README.md dist/stage/demo/
+          cp -R docs/demo/probes dist/stage/demo/
           mkdir -p dist/out
           tar -C dist/stage -czf "dist/out/${name}.tar.gz" .
           ( cd dist/out && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256" )
@@ -116,10 +120,15 @@ jobs:
           set -eu
           mkdir -p dist/smoke
           tar -C dist/smoke -xzf dist/out/*.tar.gz
+          ( cd dist/out && shasum -a 256 -c *.sha256 )
           test -f dist/smoke/LICENSE
+          cmp "$(go env GOROOT)/LICENSE" dist/smoke/GO-LICENSE.txt
           test -f dist/smoke/THIRD-PARTY-NOTICES.md
           test -f dist/smoke/engine/LICENSE.txt
           test -f dist/smoke/engine/ENGINE-VERSION
+          if [ "$(uname -s)" = Darwin ]; then
+            otool -l dist/smoke/engine/openssl | awk '$1 == "minos" {print $2}' | grep -Ex '14\.0(\.0)?'
+          fi
           test "$(dist/smoke/pqc-fixtures --version)" = "${{ steps.release.outputs.version }}"
           dist/smoke/pqc-fixtures engine
           dist/smoke/pqc-fixtures engine | grep -q "version: ${{ steps.pin.outputs.OPENSSL_VERSION }}"
@@ -128,9 +137,28 @@ jobs:
           test -f "$RUNNER_TEMP/smoke-gen/manifest.json"
           dist/smoke/pqc-fixtures gen --preset jumbo --out "$RUNNER_TEMP/smoke-jumbo" --quiet
           test -f "$RUNNER_TEMP/smoke-jumbo/manifest.json"
+          # Exercise the packaged demo and the symlink install from outside the checkout.
+          unpacked="$PWD/dist/smoke"
+          mkdir -p "$RUNNER_TEMP/cli bin"
+          ln -s "$unpacked/pqc-fixtures" "$RUNNER_TEMP/cli bin/pqc-fixtures"
+          (
+            cd "$RUNNER_TEMP"
+            export PATH="$RUNNER_TEMP/cli bin:$PATH"
+            pqc-fixtures engine | grep -q 'source:  bundled'
+            PGCONNECT_TIMEOUT=3 "$unpacked/demo/run.sh" "$RUNNER_TEMP/installed demo"
+          )
           sbom="$(ls dist/out/*.spdx.json)"
-          jq -e --arg v "${{ steps.pin.outputs.OPENSSL_VERSION }}" \
-            '.spdxVersion == "SPDX-2.3" and ([.packages[] | select(.name == "openssl") | .versionInfo] == [$v])' "${sbom}"
+          jq -e --arg openssl "${{ steps.pin.outputs.OPENSSL_VERSION }}" \
+            --arg go "$(go env GOVERSION | sed 's/^go//')" \
+            --arg archive "$(shasum -a 256 dist/out/*.tar.gz | cut -d' ' -f1)" \
+            --arg binary "$(shasum -a 256 dist/smoke/pqc-fixtures | cut -d' ' -f1)" \
+            --arg engine "$(shasum -a 256 dist/smoke/engine/openssl | cut -d' ' -f1)" \
+            'def pkg($id): first(.packages[] | select(.SPDXID == ("SPDXRef-" + $id)));
+             .spdxVersion == "SPDX-2.3" and pkg("GoStdlib").versionInfo == $go and
+             pkg("OpenSSL").versionInfo == $openssl and
+             pkg("Archive").checksums[0].checksumValue == $archive and
+             pkg("Binary").checksums[0].checksumValue == $binary and
+             pkg("OpenSSL").checksums[0].checksumValue == $engine' "${sbom}"
 
       # Attest only what passed the smoke test. Signed through Sigstore's
       # public-good instance (public repository), so dry runs leave a public

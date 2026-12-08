@@ -29,65 +29,79 @@ See [ROADMAP.md](ROADMAP.md) for the delivery sequence.
 
 ## Install
 
-Download the archive for your platform from
-[Releases](https://github.com/GreatSarmad/pqc-fixtures/releases) and unpack it:
+Download the `.tar.gz` and matching `.tar.gz.sha256` from the same published
+[release](https://github.com/GreatSarmad/pqc-fixtures/releases). Put just that
+pair in a fresh directory and open a terminal there. Choose the archive for
+your machine.
 
-```sh
-tar -xzf pqc-fixtures-<version>-<platform>.tar.gz -C ~/pqc-fixtures
-```
+| `uname -s` | `uname -m` | Archive suffix |
+|---|---|---|
+| Darwin | arm64 | `darwin-arm64` |
+| Linux | x86_64 | `linux-amd64` |
+| Linux | aarch64 or arm64 | `linux-arm64` |
+
+One archive supplies the CLI and its OpenSSL engine. Generation runs offline
+and requires neither Go nor a system OpenSSL installation.
 
 ### Verify the download
 
-Releases from `v0.0.4` on are signed with
-[GitHub artifact attestations](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)
-— keyless Sigstore signatures tied to this repository's release workflow, so
-there is no maintainer key to trust or lose ([ADR-014](docs/decisions.md)).
-With the [GitHub CLI](https://cli.github.com/):
+Check the archive against its checksum. On Linux, `sha256sum -c` also works.
 
 ```sh
-gh attestation verify pqc-fixtures-<version>-<platform>.tar.gz --repo GreatSarmad/pqc-fixtures
+shasum -a 256 -c ./*.tar.gz.sha256
 ```
 
-That proves the archive was built by `release.yml` in this repository, from
-the commit it names. Each archive also has an SPDX 2.3 SBOM
-(`pqc-fixtures-<version>-<platform>.spdx.json`) listing the binary, the Go
-standard library it links, and the exact OpenSSL version and source digest of
-the bundled engine; the SBOM is itself attested against the archive
-(`--predicate-type https://spdx.dev/Document/v2.3`). Without `gh`, the
-`.sha256` file beside each archive still checks integrity, but not origin.
-
-
-The archive contains the CLI and an `engine/` directory holding the pinned
-OpenSSL build it shells out to. **Keep them together** — the CLI looks for its
-engine beside itself, and there is no fallback to a system OpenSSL, by design.
-
-To get the command on your `PATH`, either add that directory to `PATH` or
-symlink just the binary:
+For `v0.0.4` and later, use the [GitHub CLI](https://cli.github.com/) to
+verify the build provenance and the signed SPDX 2.3 software bill of materials
+against the archive. Set `tag` to the release you selected. Both checks verify
+the release workflow and its source tag. A successful check requires access to
+GitHub. Earlier prereleases provide the checksum only.
 
 ```sh
-ln -s ~/pqc-fixtures/pqc-fixtures /usr/local/bin/pqc-fixtures
+tag=v0.0.4
+repo=GreatSarmad/pqc-fixtures
+workflow="$repo/.github/workflows/release.yml"
+gh attestation verify ./*.tar.gz --repo "$repo" --signer-workflow "$workflow" --source-ref "refs/tags/$tag"
+gh attestation verify ./*.tar.gz --repo "$repo" --signer-workflow "$workflow" --source-ref "refs/tags/$tag" \
+  --predicate-type https://spdx.dev/Document/v2.3
 ```
 
-The symlink is fine — the engine is still found via the link's target. What
-does not work is copying `pqc-fixtures` out on its own and leaving `engine/`
-behind; that fails with an explicit error rather than silently using a
-different OpenSSL.
+### Unpack and run
 
-Confirm the install:
+After verification succeeds, install into a directory you own. Keep the CLI
+and its sibling `engine/` together. The `export` makes it available in this
+terminal. Add the same line to your shell profile for future terminals.
 
 ```sh
-pqc-fixtures engine     # prints the engine's path, version, and "source:  bundled"
+mkdir -p "$HOME/pqc-fixtures" &&
+  tar -xzf ./*.tar.gz -C "$HOME/pqc-fixtures"
+export PATH="$HOME/pqc-fixtures:$PATH"
+pqc-fixtures engine
 ```
 
-On macOS, a browser download is quarantined by Gatekeeper and the binary is not
-yet notarised (see [ADR-013](docs/decisions.md)). Downloading with `curl`
-avoids this; if you used a browser, clear the attribute:
+The diagnostic prints `source:  bundled` and the engine version. A symlink to
+the installed CLI also works. On macOS, if Gatekeeper blocks a verified
+browser download, clear quarantine on the two installed executables and retry.
+See [ADR-013](docs/decisions.md).
 
 ```sh
-xattr -dr com.apple.quarantine pqc-fixtures engine
+xattr -d com.apple.quarantine "$HOME/pqc-fixtures/pqc-fixtures"
+xattr -d com.apple.quarantine "$HOME/pqc-fixtures/engine/openssl"
+```
+
+From `v0.0.4`, the archive includes the [demo](docs/demo/README.md). Run it
+from any directory. It creates fresh fixtures and prints their location.
+Node, a JDK, and PostgreSQL are optional for generation. Install the ones
+whose behavior you want to measure.
+
+```sh
+"$HOME/pqc-fixtures/demo/run.sh"
 ```
 
 ## Generating fixtures
+
+Choose a fresh output directory for each set. To regenerate one you previously
+created with `pqc-fixtures`, add `--force`.
 
 ```sh
 pqc-fixtures gen --algo ml-dsa-65 --chain 3 --out ./testdata
@@ -145,7 +159,7 @@ A preset is a complete, named generation request, so you do not have to know
 which parameter set is the painful one:
 
 ```sh
-pqc-fixtures gen --preset worst-case-tls --out ./testdata
+pqc-fixtures gen --preset worst-case-tls --out ./worst-case-tls
 ```
 
 | Preset | What it generates | Minimum chain |
@@ -201,7 +215,7 @@ to a system OpenSSL installation.
 
 ## Build and test
 
-Requirements for ordinary development are Go and `make`:
+Source builds use the Go version in [go.mod](go.mod) and `make`.
 
 ```sh
 make lint
@@ -227,7 +241,7 @@ PQC_FIXTURES_OPENSSL="$PWD/dist/engine/openssl" bin/pqc-fixtures engine
 
 Release builds target:
 
-- macOS arm64;
+- macOS arm64 (deployment target 14.0, CI on macOS 15);
 - Linux x86_64;
 - Linux arm64.
 
@@ -258,8 +272,8 @@ Please report security-sensitive findings through this repository's
 rather than a public issue.
 
 The Go project is licensed under the [MIT License](LICENSE). Release archives
-also contain a statically built OpenSSL engine under the Apache License 2.0;
-see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+include the linked Go standard library (BSD-3-Clause) and the bundled OpenSSL engine (Apache-2.0).
+See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Architecture and product rationale live in
 [docs/design-dossier.md](docs/design-dossier.md), with binding decisions in

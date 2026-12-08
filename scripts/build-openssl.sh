@@ -88,7 +88,11 @@ fi
 os="$(uname -s)"
 arch="$(uname -m)"
 case "${os}/${arch}" in
-  Darwin/arm64)        target=darwin64-arm64-cc ;;
+  Darwin/arm64)
+    target=darwin64-arm64-cc
+    # Preserve the deployment floor of the v0.0.3 archive on newer builders.
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+    ;;
   Darwin/x86_64)       target=darwin64-x86_64-cc ;;
   Linux/x86_64)        target=linux-x86_64 ;;
   Linux/aarch64|Linux/arm64) target=linux-aarch64 ;;

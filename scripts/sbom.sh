@@ -2,8 +2,7 @@
 #
 # Write an SPDX 2.3 JSON SBOM for one release archive (ADR-014).
 #
-# The archive holds exactly three third-party-relevant things, and this SBOM
-# names each of them with a checksum:
+# The SBOM records the archive and executable checksums and names:
 #   - the pqc-fixtures binary (this Go module, which has zero dependencies -
 #     ADR-010 - so its only linked-in code is the Go standard library);
 #   - the Go standard library it was statically linked with;
@@ -60,8 +59,12 @@ if [ "${modules}" != "1" ]; then
   echo "Teach scripts/sbom.sh to list them before shipping an SBOM." >&2
   exit 1
 fi
-go_version="$(cd "${repo_root}" && go env GOVERSION)"
-go_version="${go_version#go}"
+# Read the toolchain that built this binary, including when packaging later.
+go_version="$(go version -m "${binary}" | awk 'NR == 1 {print $NF}')"
+case "${go_version}" in
+  go[0-9]*) go_version="${go_version#go}" ;;
+  *) echo "cannot read the Go version from ${binary}" >&2; exit 1 ;;
+esac
 
 repo_url="https://github.com/GreatSarmad/pqc-fixtures"
 archive_name="$(basename "${archive}")"
@@ -100,8 +103,8 @@ jq -n \
         downloadLocation: "\($repo_url)/releases/download/\($version)/\($archive_name)",
         filesAnalyzed: false,
         checksums: [{algorithm: "SHA256", checksumValue: $archive_sha}],
-        licenseConcluded: "MIT AND Apache-2.0",
-        licenseDeclared: "MIT AND Apache-2.0",
+        licenseConcluded: "MIT AND Apache-2.0 AND BSD-3-Clause",
+        licenseDeclared: "MIT AND Apache-2.0 AND BSD-3-Clause",
         copyrightText: "NOASSERTION",
         primaryPackagePurpose: "ARCHIVE",
         comment: "Release archive for \($platform): the pqc-fixtures binary plus the vendored OpenSSL engine under engine/."
@@ -114,7 +117,7 @@ jq -n \
         downloadLocation: "git+\($repo_url).git@\($version)",
         filesAnalyzed: false,
         checksums: [{algorithm: "SHA256", checksumValue: $binary_sha}],
-        licenseConcluded: "MIT",
+        licenseConcluded: "MIT AND BSD-3-Clause",
         licenseDeclared: "MIT",
         copyrightText: "NOASSERTION",
         primaryPackagePurpose: "APPLICATION",

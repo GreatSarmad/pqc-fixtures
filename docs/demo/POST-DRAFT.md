@@ -1,65 +1,23 @@
 # DRAFT — blog post
 
-**Status:** draft, with every number measured. Node was measured on macOS
-arm64 and reproduced on ubuntu-latest; Java (Temurin 21) and PostgreSQL 17 come
-from the `demo.yml` transcript. Nothing in this post is a number a reader
-cannot reproduce with `docs/demo/run.sh`. What remains is prose, the decision
-about a visual asset, and a fresh re-run on the day of publication.
-Publishing is a founder action.
+**Status:** Draft for the maintainer. Use the transcript from the release being announced.
 
-**Working title:** Your post-quantum certificate is 65× bigger. Here is what
-notices first.
-
-**Alternative titles:** · What breaks first when certificates get 65× bigger
-· The post-quantum migration bug you will hit before you hit any crypto bug
-
----
-
-## The shape of the argument
-
-Most post-quantum migration writing is about algorithms. Almost none of it is
-about size, and size is what developers hit first — months before any crypto
-decision reaches them, and in code that has nothing to do with cryptography.
-
-The post should make one claim and prove it four times: **a post-quantum
-certificate breaks things that are not cryptography, and the errors it
-produces do not mention certificates.** Every proof is a script the reader can
-run.
+**Working title:** A three-certificate post-quantum chain meets a 16 KB HTTP header limit
 
 ## Opening
 
-Lead with the smallest surprise, not the biggest. The biggest — a 50 KB
-SLH-DSA certificate — is easy to wave away as exotic. The smallest is not:
+> Our three-certificate ML-DSA-65 chain was 23,088 bytes of PEM. When we URL-encoded it for one HTTP request header, its value alone took about 25 KB. Node’s default budget for all request headers was 16,384 bytes. The server returned HTTP 431 before our application handler ran.
 
-> A plain ML-DSA-65 certificate chain, the mainstream post-quantum choice, is
-> 23,088 bytes of PEM. Node's default HTTP header budget is 16,384. If anything
-> in your stack forwards a client certificate in a header — and if you run mTLS
-> behind nginx, an ALB, or Envoy, something does — that request does not
-> arrive. It does not arrive as `431 Request Header Fields Too Large` either.
-> The server logs `HPE_HEADER_OVERFLOW`, the client gets `ECONNRESET`, and
-> nothing anywhere says the word "certificate".
+## Section 1 — Node, the header path
 
-Then the size table, because it is the whole argument in four rows:
+| Fixture | Example PEM size | Approximate header value | HTTP response |
+|---|---:|---:|---|
+| RSA-2048 leaf | 1,070 B | 1.2 KB | 200 |
+| ML-DSA-65 leaf | 7,753 B | 8.5 KB | 200 |
+| ML-DSA-65 chain of three | 23,088 B | 25 KB | 431 |
+| SLH-DSA-SHA2-256f leaf | 68,248 B | 74 KB | 431 or connection closed before a status arrives |
 
-| Certificate | PEM | URL-escaped for a header |
-|---|---:|---:|
-| RSA-2048 leaf | 1,070 B | 1,152 B |
-| ML-DSA-65 leaf | 7,753 B | 8,461 B |
-| ML-DSA-65 chain (3) | 23,088 B | 25,200 B |
-| SLH-DSA-SHA2-256f leaf | 68,248 B | 74,474 B |
-
-65× from the first row to the last. Node's header limit sits at 16,384.
-
-## Section 1 — Node, the header path (measured, quotable)
-
-The mTLS-behind-a-proxy pattern, named concretely: nginx
-`ssl_client_escaped_cert`, AWS ALB `x-amzn-mtls-clientcert`, Envoy
-`x-forwarded-client-cert`. Show `node-cert-header.mjs`, show the four results,
-dwell on the ML-DSA chain row.
-
-The point to land: the failure is silent in the way that costs the most
-debugging time. It is not a validation error. It is a connection reset from a
-parser that gave up before any application code ran.
+This models a proxy configured to forward the given PEM. A single ML-DSA-65 leaf fit. Forwarding the full chain exceeded the same budget. Quote the release transcript for exact values because escaping fresh signatures changes the byte count.
 
 ## Section 2 — Node, the TLS path (measured, quotable)
 
@@ -75,25 +33,15 @@ certificates" turns out not to be one question.
 
 ## Section 3 — Java (measured on Temurin 21)
 
-Two defaults nobody reads before migrating:
-`jdk.tls.maxHandshakeMessageSize` (32,768 B, a budget the *whole chain*
-shares) and the certificate-count limit that JDK 22 split in two —
-`jdk.tls.server.maxInboundCertificateChainLength` defaults to 8, the client one
-to 10. The server-side 8 is the mTLS direction.
+The size probe parses the chain and counts the bytes in a TLS 1.3 Certificate message, including the fixture root. JDK 21 uses a 32,768-byte default message budget and a ten-certificate limit.
 
-| Chain | Certificates | Handshake message | vs 32,768 B | vs 8 certs |
-|---|---:|---:|---|---|
-| ML-DSA-65 (3) | 3 | 16,947 B | fits, 52% | fits |
-| worst-case-tls | 3 | 150,930 B | 461% | fits |
-| deep-chain | 10 | 76,133 B | 232% | exceeded |
+| Chain | Certificates | Calculated message | JDK 21 default |
+|---|---:|---:|---|
+| ML-DSA-65 | 3 | 16,947 B | fits |
+| worst-case-tls | 3 | 150,930 B | exceeds byte budget |
+| deep-chain | 10 | 76,133 B | exceeds byte budget, reaches count limit |
 
-Lead with `deep-chain`: it breaks both limits at once and every certificate in
-it is individually unremarkable. Ten certificates is not an exotic chain, it is
-a chain with a couple of extra intermediates.
-
-Then the honest counterweight, which the post needs in order to be believed:
-JDK 21 *parsed* every chain, SLH-DSA included. Java's problem here is
-arithmetic, not algorithm support.
+From JDK 22 the default server-side inbound count is eight, so the deep chain also exceeds the count in that direction. Quote the JDK version with the result. The probe measures message size and parses certificates; it makes no Java TLS connection.
 
 ## Section 4 — PostgreSQL (measured on 17)
 
@@ -110,7 +58,7 @@ column is a reasonable thing to have done, and it silently stops being
 possible.
 
 End with the fix, so readers leave with a change to make rather than only a
-fear: an index on `digest(pem, 'sha256')` is accepted.
+fear: PostgreSQL accepts an index on the 32-byte SHA-256 fingerprint stored alongside the PEM.
 
 ## Closing
 
@@ -126,17 +74,11 @@ The honest summary is not "post-quantum breaks everything". It is:
 Then the tool, in one paragraph and one command — not a pitch:
 
 ```bash
-pqc-fixtures gen --preset worst-case-tls --out ./testdata
+pqc-fixtures gen --algo ml-dsa-65 --chain 3 --out ./testdata
 ```
 
-## Things to check before publishing
+## Before publishing
 
-- [ ] Re-run `docs/demo/run.sh` on the day of publication and re-quote every
-      number; the pinned engine or Node may have moved.
-- [x] Fill Sections 3 and 4 from the `demo.yml` transcript. *(done)*
-- [ ] Confirm the nginx / ALB / Envoy header names against current docs.
-- [ ] Decide whether the GIF is worth it. The transcript is legible as text,
-      and a GIF that shows a connection reset is not visually interesting.
-      A static terminal capture of the result table may be the better asset.
-- [ ] State the tool's status honestly: `v0.0.1` pre-release, macOS binaries
-      unsigned (ADR-013), and the `xattr` workaround in the release notes.
+- Check the tagged release transcript and quote the runtime versions with the measurements.
+- Link the published download and include the bundled `demo/run.sh` command.
+- Describe the release as a prerelease and link the macOS install instructions.

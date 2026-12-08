@@ -14,7 +14,10 @@ on:
       - 'docs/demo/**'
       - '.github/workflows/demo.yml'
       - 'src/**'
+      - 'go.mod'
       - 'scripts/openssl-pin.env'
+      - 'scripts/build-openssl.sh'
+      - 'scripts/verify-openssl.sh'
   workflow_dispatch:
 
 permissions:
@@ -81,13 +84,13 @@ jobs:
       - name: Build pqc-fixtures
         run: make build
 
-      - name: Enable pgcrypto
-        run: psql -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto;'
+      - name: Create a pre-existing table in the disposable database
+        run: psql -X -v ON_ERROR_STOP=1 -c "CREATE TABLE public.pqc_probe_cert AS SELECT 'preserved'::text AS marker"
 
       - name: Run the probes
         run: |
           set -o pipefail
-          docs/demo/run.sh "$RUNNER_TEMP/demo" 2>&1 | tee "$RUNNER_TEMP/demo-transcript.txt"
+          docs/demo/run.sh "$RUNNER_TEMP/demo output" 2>&1 | tee "$RUNNER_TEMP/demo-transcript.txt"
 
       - name: Assert every runtime actually ran
         run: |
@@ -103,7 +106,11 @@ jobs:
           for needed in 'Node — certificate forwarded' 'Node — terminating TLS' 'Java —' 'PostgreSQL —'; do
             grep -qF "$needed" "$transcript" || { echo "missing section: $needed" >&2; exit 1; }
           done
-          echo "every probe section ran"
+          grep -F 'ML-DSA-65 leaf was delivered intact' "$transcript"
+          grep -F 'ML-DSA-65 chain: HTTP 431' "$transcript"
+          grep -E 'inbound to a server +10 certificates' "$transcript"
+          grep -Fx 'Size probe SQLSTATEs: 22001 54000' "$transcript"
+          test "$(psql -X -Atqc 'SELECT marker FROM public.pqc_probe_cert')" = preserved
 
       - uses: actions/upload-artifact@v7
         with:

@@ -53,13 +53,15 @@ public class JavaHandshakeLimits {
         Path root = Path.of(args[0]);
 
         int maxMessage = intProperty("jdk.tls.maxHandshakeMessageSize", DEFAULT_MAX_HANDSHAKE_MESSAGE);
-        // The undifferentiated property, when set, is the floor for both
-        // directions; otherwise each side falls back to its own default.
-        int legacyChain = intProperty("jdk.tls.maxCertificateChainLength", -1);
-        int maxInboundServer = intProperty("jdk.tls.server.maxInboundCertificateChainLength",
-                legacyChain > 0 ? legacyChain : DEFAULT_MAX_INBOUND_SERVER);
-        int maxInboundClient = intProperty("jdk.tls.client.maxInboundCertificateChainLength",
-                legacyChain > 0 ? legacyChain : DEFAULT_MAX_INBOUND_CLIENT);
+        boolean separateLimits = Runtime.version().feature() >= 22;
+        int legacyChain = intProperty("jdk.tls.maxCertificateChainLength", DEFAULT_MAX_INBOUND_CLIENT);
+        int maxInboundServer = legacyChain;
+        int maxInboundClient = legacyChain;
+        if (separateLimits) {
+            maxInboundServer = intProperty("jdk.tls.server.maxInboundCertificateChainLength",
+                    intProperty("jdk.tls.maxCertificateChainLength", DEFAULT_MAX_INBOUND_SERVER));
+            maxInboundClient = intProperty("jdk.tls.client.maxInboundCertificateChainLength", legacyChain);
+        }
         // A chain has to satisfy whichever side will receive it; the server
         // side is the tighter default and the one mTLS runs into.
         int maxChain = Math.min(maxInboundServer, maxInboundClient);
@@ -139,7 +141,8 @@ public class JavaHandshakeLimits {
             return fallback;
         }
         try {
-            return Integer.parseInt(raw.trim());
+            int value = Integer.parseInt(raw.trim());
+            return value >= 0 ? value : fallback;
         } catch (NumberFormatException e) {
             return fallback;
         }

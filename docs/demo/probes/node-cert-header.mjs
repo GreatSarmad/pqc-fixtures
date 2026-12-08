@@ -1,15 +1,8 @@
 // Probe: a PQC certificate forwarded in an HTTP header by a TLS-terminating
 // proxy overflows Node's default header buffer.
 //
-// The pattern is everywhere in mTLS deployments: the proxy terminates TLS and
-// passes the verified client certificate to the app in a header —
-// nginx's `ssl_client_escaped_cert`, AWS ALB's `x-amzn-mtls-clientcert`,
-// Envoy's `x-forwarded-client-cert`. The app never sees the handshake, only
-// the header.
-//
-// Node's default `--max-http-header-size` is 16,384 bytes for *all* headers
-// combined. A URL-escaped RSA-2048 certificate is about 2 KB and fits with
-// room to spare. A URL-escaped ML-DSA or SLH-DSA certificate does not.
+// Model a proxy configured to forward the supplied PEM in one HTTP/1.1
+// header. Node applies one size budget to all request headers combined.
 //
 // Usage: node node-cert-header.mjs <cert.pem> [label]
 // Exits 0 if the request completed, 1 if the certificate broke the request.
@@ -38,12 +31,6 @@ const server = http.createServer((req, res) => {
   res.end('ok');
 });
 
-let serverDiagnosis = null;
-server.on('clientError', (err, socket) => {
-  serverDiagnosis = err.code || err.message;
-  socket.destroy();
-});
-
 const finish = (ok, detail) => {
   server.close(() => {
     if (ok) {
@@ -61,15 +48,18 @@ server.listen(0, '127.0.0.1', () => {
     { host: '127.0.0.1', port, path: '/', headers: { 'x-client-cert': headerValue } },
     (res) => {
       res.resume();
-      res.on('end', () => finish(res.statusCode === 200, `server answered ${res.statusCode}`));
+      res.on('end', () => finish(res.statusCode === 200, `${label}: HTTP ${res.statusCode}`));
     },
   );
   req.on('error', (err) => {
-    const client = err.code || err.message;
-    // The interesting part is the server's own diagnosis: Node's HTTP parser
-    // aborts the message rather than answering 431, so the client sees only a
-    // reset connection and has no idea why.
-    finish(false, `server ${serverDiagnosis ?? 'aborted'}, client saw ${client}`);
+    // With a large rejected request, the peer can close while the client
+    // still has bytes in flight, before the HTTP response reaches it.
+    if (err.code === 'ECONNRESET' && headerValue.length > limit) {
+      finish(false, `${label}: connection reset before an HTTP status was received`);
+      return;
+    }
+    console.error(`HTTP probe could not read a response: ${err.code || err.message}`);
+    server.close(() => process.exit(2));
   });
   req.end();
 });
